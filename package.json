@@ -2,11 +2,8 @@
   "name": "crypto-prediction-league",
   "version": "0.1.0",
   "private": true,
-  "workspaces": [
-    "server"
-  ],
   "scripts": {
-    "server": "npm run dev --workspace=server",
+    "server": "cd server && npm run dev",
     "server:build": "npm run build --workspace=server",
     "contracts:build": "cd contracts && anchor build",
     "contracts:test": "cd contracts && anchor test",

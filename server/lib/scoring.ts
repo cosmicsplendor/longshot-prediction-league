@@ -1,7 +1,8 @@
 import { getCoinPrices, getCoinDetails } from "@/lib/coingecko";
 import { getRedis, keys } from "@/lib/redis";
+import { getEpochById } from "@/lib/epoch";
 import { config } from "@/config";
-import type { Lineup, PickPosition, PortfolioView } from "@/types";
+import type { LeaderboardEntry, Lineup, PickPosition, PortfolioView } from "@/types";
 
 /**
  * Calculates live portfolio value for a locked lineup.
@@ -71,14 +72,12 @@ export async function buildPortfolioView(
 
   const { positions, currentDollars } = await scoreLineup(lineup);
 
-  // Weekly rank from sorted set
-  const weekScore = await redis.zscore(keys.lbWeek(epochId, division), wallet.toLowerCase());
-  let weekRank: number | null = null;
-  if (weekScore !== null) {
-    // zrevrank = 0-indexed rank from highest to lowest
-    const rank = await redis.zrevrank(keys.lbWeek(epochId, division), wallet.toLowerCase());
-    weekRank = rank !== null ? rank + 1 : null;
-  }
+  // Weekly rank — computed live while the epoch is open, frozen once resolved.
+  const weeklyBoard = await getWeeklyLeaderboard(epochId, division);
+  const myEntry = weeklyBoard.find(
+    (e) => e.wallet.toLowerCase() === wallet.toLowerCase()
+  );
+  const weekRank = myEntry?.rank ?? null;
 
   // Season score
   const seasonScore =
@@ -98,4 +97,101 @@ export async function buildPortfolioView(
     weekRank,
     seasonScore: Number(seasonScore),
   };
+}
+
+/**
+ * Returns the weekly leaderboard for an epoch + division.
+ *
+ * - Resolved epochs: the ranking is frozen, so it's read from the sorted set
+ *   written by resolution (lb:week:{epoch}:{div}).
+ * - Open / locked epochs: computed on demand by live-scoring every locked
+ *   lineup in entries:{epoch}:{div}.
+ *
+ * Live results are cached in Redis for `config.cache.weeklyLbTtl` seconds.
+ * Setting that TTL to 0 disables caching entirely — every call rebuilds fresh
+ * data from scratch (useful for demos).
+ */
+export async function getWeeklyLeaderboard(
+  epochId: string,
+  division: number
+): Promise<LeaderboardEntry[]> {
+  const redis = getRedis();
+
+  // Resolved epochs use the frozen ranking produced at resolution time.
+  const epoch = await getEpochById(epochId);
+  if (epoch?.state === "resolved") {
+    const raw = await redis.zrange(keys.lbWeek(epochId, division), 0, -1, {
+      rev: true,
+      withScores: true,
+    });
+    const frozen: LeaderboardEntry[] = [];
+    for (let i = 0; i < raw.length; i += 2) {
+      const member = raw[i] as string;
+      const username = await redis.hget<string>(keys.user(member), "username");
+      frozen.push({
+        rank: frozen.length + 1,
+        wallet: member,
+        username: username || null,
+        score: Number(raw[i + 1]),
+      });
+    }
+    return frozen;
+  }
+
+  const ttl = config.cache.weeklyLbTtl;
+  const cacheKey = keys.lbWeekCache(epochId, division);
+  const cachingEnabled = ttl > 0;
+
+  // TTL > 0 → serve cached copy when present. TTL = 0 → always rebuild.
+  if (cachingEnabled) {
+    const cached = await redis.get<LeaderboardEntry[]>(cacheKey);
+    if (cached) return cached;
+  }
+
+  // Score every wallet that locked a lineup this epoch + division.
+  const wallets = await redis.smembers(keys.entries(epochId, division));
+  const scored: Array<{ wallet: string; score: number }> = [];
+
+  for (const wallet of wallets) {
+    const lineupRaw = await redis.hgetall(keys.lineup(epochId, division, wallet));
+    if (!lineupRaw || Object.keys(lineupRaw).length === 0) continue;
+
+    const lineup: Lineup = {
+      wallet,
+      epochId,
+      division,
+      picks: JSON.parse(lineupRaw.picks as string),
+      lockTs: Number(lineupRaw.lockTs),
+      hash: lineupRaw.hash as string,
+      entryPrices: JSON.parse(lineupRaw.entryPrices as string),
+    };
+
+    const { currentDollars } = await scoreLineup(lineup);
+    scored.push({ wallet, score: currentDollars });
+  }
+
+  scored.sort((a, b) => b.score - a.score);
+
+  const entries: LeaderboardEntry[] = [];
+  for (let i = 0; i < scored.length; i++) {
+    const username = await redis.hget<string>(
+      keys.user(scored[i].wallet),
+      "username"
+    );
+    entries.push({
+      rank: i + 1,
+      wallet: scored[i].wallet,
+      username: username || null,
+      score: scored[i].score,
+    });
+  }
+
+  if (cachingEnabled) {
+    await redis.set(cacheKey, entries, { ex: ttl });
+  } else {
+    // Caching disabled — drop any previously cached copy so it can't go stale.
+    await redis.del(cacheKey);
+  }
+
+  return entries;
 }
