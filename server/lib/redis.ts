@@ -44,7 +44,8 @@ export const keys = {
   lbWeekCache: (epochId: string, division: number) =>
     `lb:cache:week:${epochId}:${division}`,
 
-  lbSeason: (division: number) => `lb:season:${division}`,
+  lbSeason: (season: string | number, division: number) =>
+    `lb:season:${season}:${division}`,
 
   coinSearch: (cacheKey: string) => `coins:search:${cacheKey}`,
 

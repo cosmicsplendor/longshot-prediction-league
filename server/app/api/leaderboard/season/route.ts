@@ -1,15 +1,18 @@
 import { NextRequest } from "next/server";
 import { getRedis, keys } from "@/lib/redis";
 import { getAuthenticatedWallet, unauthorised } from "@/lib/auth";
+import { getCurrentEpoch, seasonForEpoch } from "@/lib/epoch";
 import { VALID_DIVISIONS } from "@/config";
 import type { LeaderboardEntry } from "@/types";
 
 /**
- * GET /api/leaderboard/season?division=&limit=50&offset=0
+ * GET /api/leaderboard/season?season=&division=&limit=50&offset=0
  * Auth required.
  *
  * Returns the season-long leaderboard for a division.
- * Season scores are accumulated across all resolved epochs.
+ * Season scores accumulate across every epoch that resolves within that
+ * season (the year it resolves). Defaults to the current season.
+ * A season's leaderboard starts empty, so a new season resets automatically.
  */
 export async function GET(req: NextRequest) {
   const wallet = await getAuthenticatedWallet(req);
@@ -24,8 +27,14 @@ export async function GET(req: NextRequest) {
   const limit = Math.min(Number(sp.get("limit") ?? 50), 100);
   const offset = Number(sp.get("offset") ?? 0);
 
+  let season = sp.get("season");
+  if (!season) {
+    const epoch = await getCurrentEpoch();
+    season = seasonForEpoch(epoch);
+  }
+
   const redis = getRedis();
-  const lbKey = keys.lbSeason(division);
+  const lbKey = keys.lbSeason(season, division);
 
   const rawEntries = await redis.zrange(lbKey, offset, offset + limit - 1, {
     rev: true,
@@ -33,7 +42,7 @@ export async function GET(req: NextRequest) {
   });
 
   if (!rawEntries || rawEntries.length === 0) {
-    return Response.json({ division, entries: [], total: 0 });
+    return Response.json({ season, division, entries: [], total: 0 });
   }
 
   const entries: LeaderboardEntry[] = [];
@@ -55,6 +64,7 @@ export async function GET(req: NextRequest) {
   const myScore = await redis.zscore(lbKey, wallet);
 
   return Response.json({
+    season,
     division,
     total,
     entries,

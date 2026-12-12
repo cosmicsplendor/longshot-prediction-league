@@ -1,6 +1,6 @@
 import { getCoinPrices, getCoinDetails } from "@/lib/coingecko";
 import { getRedis, keys } from "@/lib/redis";
-import { getEpochById } from "@/lib/epoch";
+import { getEpochById, seasonForEpoch } from "@/lib/epoch";
 import { config } from "@/config";
 import type { LeaderboardEntry, Lineup, PickPosition, PortfolioView } from "@/types";
 
@@ -79,9 +79,13 @@ export async function buildPortfolioView(
   );
   const weekRank = myEntry?.rank ?? null;
 
-  // Season score
+  // Season score — accumulated within this epoch's season (the year it resolves)
+  const epoch = await getEpochById(epochId);
+  const season = epoch
+    ? seasonForEpoch(epoch)
+    : String(new Date().getUTCFullYear());
   const seasonScore =
-    (await redis.zscore(keys.lbSeason(division), wallet.toLowerCase())) ?? 0;
+    (await redis.zscore(keys.lbSeason(season, division), wallet.toLowerCase())) ?? 0;
 
   return {
     wallet,

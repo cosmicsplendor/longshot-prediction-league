@@ -35,6 +35,15 @@ export function buildEpochId(resolutionDate: Date): string {
 }
 
 /**
+ * Season id for an epoch — the UTC year in which it resolves.
+ * An epoch that spans the new year belongs to the year it resolves in,
+ * e.g. an epoch resolving 2027-01-02 is part of the 2027 season.
+ */
+export function seasonForEpoch(epoch: Epoch): string {
+  return String(new Date(epoch.resolutionAt).getUTCFullYear());
+}
+
+/**
  * Fetches or lazily creates the current epoch in Redis.
  */
 export async function getCurrentEpoch(): Promise<Epoch> {

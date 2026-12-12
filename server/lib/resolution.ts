@@ -2,7 +2,7 @@ import { getRedis, keys } from "@/lib/redis";
 import { config } from "@/config";
 import { getCoinPrices } from "@/lib/coingecko";
 import { scoreLineup } from "@/lib/scoring";
-import { updateEpochState } from "@/lib/epoch";
+import { updateEpochState, getEpochById, seasonForEpoch } from "@/lib/epoch";
 import type { Lineup, Result } from "@/types";
 import { createHash } from "crypto";
 
@@ -33,6 +33,12 @@ export interface ResolutionResult {
 export async function resolveEpoch(epochId: string): Promise<ResolutionResult> {
   const redis = getRedis();
   const divisionResults: ResolutionDivisionResult[] = [];
+
+  // Season the results accrue into — the year this epoch resolves.
+  const epoch = await getEpochById(epochId);
+  const season = epoch
+    ? seasonForEpoch(epoch)
+    : String(new Date().getUTCFullYear());
 
   for (const divKey of Object.keys(config.divisions)) {
     const division = Number(divKey);
@@ -113,8 +119,8 @@ export async function resolveEpoch(epochId: string): Promise<ResolutionResult> {
         member: wallet,
       });
 
-      // Season leaderboard — accumulate
-      pipeline.zincrby(keys.lbSeason(division), endDollars, wallet);
+      // Season leaderboard — accumulate into this epoch's season
+      pipeline.zincrby(keys.lbSeason(season, division), endDollars, wallet);
     }
 
     await pipeline.exec();
