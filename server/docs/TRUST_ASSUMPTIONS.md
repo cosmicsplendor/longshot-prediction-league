@@ -50,6 +50,8 @@ and everything off-chain that matters is anchored by an on-chain root.
 3. **The operator's key and infrastructure** (redundant cron + manual oversight) for
    *liveness* — i.e. actually submitting resolutions and payouts. See §8.
 4. **Data availability** — someone, somewhere, holds a copy of the dump. See §7.
+5. **Vault keepers and the lending protocol** — the actors that execute the yield strategy.
+   See §11 for the strategy and the new exposure this introduces.
 
 Nothing else is trusted. In particular, we do **not** trust web2 state for custody or
 for anything that gates money.
@@ -165,6 +167,8 @@ Free users get **no per-user on-chain state** (cost is not justified).
   participants), so they get inclusion-verifiable results at ~zero marginal cost.
 - Their verifiability comes from the dump + root, not from custody — there is no money at
   stake for them.
+- A **sponsored** bucket can give Div 0 an on-chain footprint: **top-3 + a Merkle root**
+  per period (still minimal, no per-user state). See §11.
 - Real trustless guarantees (vault, claim) apply where real money is: Divisions 1 and 2.
 
 ---
@@ -181,33 +185,93 @@ Free users get **no per-user on-chain state** (cost is not justified).
 
 ---
 
-## 11. Payments & tiers
+## 11. Funds, Vault Strategy & Prize Pool
+
+### Deposits are sybil resistance, not payment
+
+User deposits are a **sybil-resistance lock**, not a fee and not the prize money. Funds are
+locked for the period and returned (subject to the lock rules); they are never spent
+directly on prizes.
+
+### Vault management (deterministic, permissionless-triggered)
+
+The vault puts the locked funds to work to *earn* the prize pool:
+
+- Managed either by **off-chain keepers executing deterministic rules**, or by **the
+  program itself** (on-chain instructions). The rules are fixed and public — keepers choose
+  *when* to act, not *what* the strategy is.
+- **Permissionless triggers:** anyone can call the rebalance/harvest instruction. Liveness
+  does not depend on a single keeper.
+- **Strategy:** hold a **withdrawable buffer** (liquid, covers pending withdrawals and
+  payouts) and allocate **most of the funds into a lending protocol** (e.g. a Solana
+  money-market) to earn interest.
+- The buffer must always cover outstanding withdrawals + payouts, so user funds stay
+  **withdrawable at all times**.
+
+### Trust implications (explicit)
+
+This introduces exposures that a plain vault does not have:
+
+- **Keepers are a trust point for strategy execution.** Constrained by deterministic rules,
+  but still an actor. If the program itself manages the vault, this shifts to on-chain
+  program risk instead.
+- **Lending-protocol risk is real alongside long-tail smart contract risks:** smart-contract risk, liquidity/withdrawal
+  risk, interest-rate risk. If the protocol cannot be withdrawn from, **user principal is
+  at risk** .
+- Permissionless triggers remove single-keeper reliance for *liveness*, but **not** for
+  *strategy correctness*.
+
+### Prize distribution
+
+- Prize money = **interest earned** by the vault.
+- **15% protocol fee** on interest.
+- Of the remaining 85%: **50% → weekly winners**, **50% → annual (season) winners**.
+
+### Sponsorships (permissionless)
+
+- Anyone can deposit into a **sponsor bucket** scoped to `(division, season | week)`.
+- Sponsorship is **permissionless** and **open** — including **Division 0 (free)**, which
+  can be sponsored too.
+- Sponsored funds top up that bucket's prize pool and are distributed by the same
+  deterministic winner rules.
+
+### On-chain footprint for Division 0
+
+Because a free bucket can be sponsored, Div 0 gains a small on-chain footprint:
+**top-3 winners + a Merkle root** per period. Still minimal — **no per-user on-chain
+state**.
+
+---
+
+## 12. Payments & tiers
 
 - Tier / eligibility is proven by an **on-chain deposit record** (`wallet, division,
   epoch`), read from Solana — **not** from Redis.
 - *Current gap:* `POST /api/payment/record` still marks payments `confirmed` from a
   caller-supplied `proofRef` without on-chain verification. This must be replaced by a
-  real chain read before it can be trusted (see §12).
+  real chain read before it can be trusted (see §13).
 
 ---
 
-## 12. Known gaps / not-yet-true (do not over-claim)
+
+## 13. Known gaps / not-yet-true (do not over-claim)
 
 Track these — each is a place the docs would otherwise lie:
 
 - [ ] Server **never posts the Merkle root** on-chain (no Solana client in the backend).
-- [ ] **Payment verification is stubbed** — `proofRef` is trusted.
+- [ ] **Payment verification is stubbed** — `proofRef` is trusted (see §12).
 - [ ] **Payouts are authority-signed**, not claim-based (contract TODO for Merkle-claim).
 - [ ] **Tie-break rule** for equal scores is undefined.
 - [ ] **No domain separation** between leaves and internal nodes.
 - [ ] Dump is **not yet pinned** (filesystem only) → availability not guaranteed.
 - [ ] Root proposal is **not permissionless** yet → liveness depends on the operator.
+- [ ] Vault **yield strategy, keeper automation, and sponsor buckets are not implemented**.
 
 ---
 
-## 13. Non-goals
+## 14. Non-goals
 
 - Fully trustless / permissionless resolution.
-- Storing the full leaderboard on-chain (infeasible; we store roots, not data).
-- On-chain state for Division 0 users.
+- Storing the full leaderboard on-chain (infeasible; we store roots instead of data).
+- Per-user on-chain state for Division 0 users (beyond the sponsored top-3 + root).
 - Automatic refunds / clawbacks on dispute.
