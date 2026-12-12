@@ -20,7 +20,7 @@ For the trust model these mechanisms sit on top of, see `TRUST_ASSUMPTIONS.md`.
   friction** (a fresh wallet, a separate deposit, separate setup).
 - **Higher division ≠ more money per se.** Liquidity tends to be thin up top, so a higher
   division often has a **similar total prize pool at higher capital** — you buy **better
-  odds**, not a bigger edge.
+  odds** rather than a bigger edge.
 
 ## Brute force fails (combinatorial explosion)
 
@@ -69,4 +69,4 @@ Caveat — the mechanisms break if:
 - a **cost assumption changes** — e.g. liquidity thresholds stop scaling with prize, fees
   are removed, or gas becomes negligible.
 
-Keep those two conditions true, and the disincentives hold.
+Disincentives hold so long as these two conditions are kept true.
